@@ -60,8 +60,8 @@ canvas{width:100%;height:100%;display:block;direction:ltr}
   <div class="chartwrap"><canvas id="c"></canvas></div>
   <div class="leg"><span><i style="background:var(--ema)"></i>EMA 20</span><span><i style="background:var(--ma)"></i>MA 50</span><span><i style="background:var(--up)"></i>BOS / FVG</span><span><i style="background:var(--gold)"></i>CHOCH / OB</span></div>
 </div>
-<div id="cons"></div><div id="gates"></div><div id="tfs"></div>
-<div class="card note">ډاټا له Twelve Data څخه راځي او هر ۳ دقیقې تازه کېږي (د وړیا API د حد له امله). Bid/Ask د ثابت Spread (0.63) سره اټکل شوي دي. سیګنالونه یوازې زده‌کړې لپاره دي، د مالي مشورې نه دي.</div>
+<div id="bt"></div><div id="cons"></div><div id="gates"></div><div id="tfs"></div>
+<div class="card note">ډاټا له Twelve Data څخه راځي او هر ۳ دقیقې تازه کېږي (د وړیا API د حد له امله). Bid/Ask د ثابت Spread (0.63) سره اټکل شوي دي. تاریخي ازموینه راتلونکي ګټه نه تضمینوي. سیګنالونه یوازې زده‌کړې لپاره دي، د مالي مشورې نه دي.</div>
 <script>
 (function(){
 var cv=document.getElementById('c'),ctx=cv.getContext('2d');
@@ -122,17 +122,43 @@ function draw(){
  ctx.fillStyle=css('--gold');ctx.fillRect(pw,yl-8,pr,16);ctx.fillStyle='#000';ctx.fillText(p.toFixed(2),pw+4,yl+3);
 }
 var TF=[['H4',48],['H1',12],['M15',3],['M5',1]];
-function agg(f){var o=[];for(var e=hist.length;e>0;e-=f){var s=Math.max(0,e-f),h=-1e9,l=1e9;for(var i=s;i<e;i++){h=Math.max(h,hist[i].h);l=Math.min(l,hist[i].l)}o.unshift({o:hist[s].o,h:h,l:l,c:hist[e-1].c})}return o}
+function agg(f,src){src=src||hist;var o=[];for(var e=src.length;e>0;e-=f){var s=Math.max(0,e-f),h=-1e9,l=1e9;for(var i=s;i<e;i++){h=Math.max(h,src[i].h);l=Math.min(l,src[i].l)}o.unshift({o:src[s].o,h:h,l:l,c:src[e-1].c})}return o}
 function atr(a,n){var m=Math.min(n,a.length-1),s=0;for(var i=a.length-m;i<a.length;i++)s+=Math.max(a[i].h-a[i].l,Math.abs(a[i].h-a[i-1].c),Math.abs(a[i].l-a[i-1].c));return s/m}
 function an(a){var cl=a.map(function(c){return c.c}),n=cl.length-1,e8=ema(cl,8)[n],e21=ema(cl,21)[n],mc=ema(cl,12)[n]-ema(cl,26)[n],hh=-1e9,ll=1e9;
  for(var i=Math.max(0,n-9);i<=n;i++){hh=Math.max(hh,a[i].h);ll=Math.min(ll,a[i].l)}
  var s=(e8>e21?1:-1)+(mc>0?1:-1)+(cl[n]>(hh+ll)/2?1:-1),b=s>0?1:-1,at=atr(a,14),r=at*1.5,en=cl[n];
  return{sg:s===3?'BUY':s===-3?'SELL':'WAIT',b:b,mc:mc>0?1:-1,conf:Math.round(Math.abs(s)*33.3),at:at,en:en,sl:en-b*r,t1:en+b*r*1.5,t2:en+b*r*2.5,t3:en+b*r*4}}
+var BT=null;
+function decide(src){var R=TF.map(function(t){return an(agg(t[1],src))}),bu=0,se=0;
+ R.forEach(function(r){if(r.sg==='BUY')bu++;if(r.sg==='SELL')se++});
+ var d=(bu>=3&&R[0].b>0&&R[1].b>0)?1:(se>=3&&R[0].b<0&&R[1].b<0)?-1:0;return{dir:d,atr:R[2].at}}
+function runBT(){
+ var n=hist.length,st=n>=2500?1500:600,res=[],busy=0,SP=0.63;
+ for(var i=st;i<n-2;i+=3){if(i<busy)continue;
+  var d=decide(hist.slice(Math.max(0,i-1500),i+1));if(!d.dir)continue;
+  var en=hist[i].c,risk=d.atr*1.5,sl=en-d.dir*risk,tp=en+d.dir*risk*1.5,cost=SP/risk,r=null,j;
+  for(j=i+1;j<Math.min(n,i+120);j++){var c=hist[j];
+   var hs=d.dir>0?c.l<=sl:c.h>=sl,ht=d.dir>0?c.h>=tp:c.l<=tp;
+   if(hs){r=-1-cost;break}if(ht){r=1.5-cost;break}}
+  if(r===null){j=Math.min(n,i+120)-1;r=(hist[j].c-en)*d.dir/risk-cost}
+  res.push(r);busy=j+1}
+ var w=0,gp=0,gl=0,net=0,eq=0,pk=0,dd=0;
+ res.forEach(function(x){if(x>0){w++;gp+=x}else gl-=x;net+=x;eq+=x;pk=Math.max(pk,eq);dd=Math.max(dd,pk-eq)});
+ BT={n:res.length,wr:res.length?w/res.length*100:0,pf:gl?gp/gl:(gp?99:0),net:net,exp:res.length?net/res.length:0,dd:dd,days:Math.round(n/288)}}
+function btCard(){var el=document.getElementById('bt');
+ if(!BT){el.innerHTML='<div class="card note">د تاریخي ازموینې حساب کېږي...</div>';return}
+ var U=css('--up'),D=css('--dn'),G=css('--gold'),f=function(v){return v.toFixed(2)},
+  ok=BT.n>=30&&BT.exp>=0.15&&BT.pf>=1.3,few=BT.n<30,c=ok?U:few?G:D,
+  msg=few?'ټرېدونه کم دي، نتیجه نه شي کولی باور وکړي':ok?'پر تېرو ډاټا مثبته ده، خو د اوسنی بازار به همداسې وي نه شي تضمینیبېږي':'پر دې ډاټا کې ګټه نه کوي، مه یې کاروئې';
+ el.innerHTML='<div class="card"><div class="row"><div class="ttl">تاریخي ازموینه (Backtest)</div><span class="bd" style="color:'+c+'">'+(ok?'مثبته':few?'کافي نه ده':'کمزورې')+'</span></div>'+
+ '<div class="sub" style="margin-bottom:8px">وخت: ~'+BT.days+' ورڀې · د Spread سره</div>'+
+ '<div class="grid"><div><small>ٹرېدونه</small><b>'+BT.n+'</b></div><div><small>Win rate</small><b>'+f(BT.wr)+'%</b></div><div><small>Profit Factor</small><b>'+f(BT.pf)+'</b></div><div><small>خالص ګٹه (R)</small><b style="color:'+(BT.net>=0?U:D)+'">'+f(BT.net)+'</b></div><div><small>منخنی/ٹرېد</small><b>'+f(BT.exp)+'R</b></div><div><small>لوی تاوان</small><b style="color:'+D+'">-'+f(BT.dd)+'R</b></div></div>'+
+ '<div class="note" style="margin-top:10px;color:'+c+'">'+msg+'</div></div>'}
 function sig(){
  var f=function(v){return v.toFixed(2)},U=css('--up'),D=css('--dn'),G=css('--gold'),R=TF.map(function(t){var r=an(agg(t[1]));r.n=t[0];return r}),
   lab={BUY:'پېر',SELL:'پلور',WAIT:'انتظار'},col=function(s){return s==='BUY'?U:s==='SELL'?D:G};
  var bu=0,se=0,sum=0;R.forEach(function(r){if(r.sg==='BUY')bu++;if(r.sg==='SELL')se++;sum+=r.b});
- var cons=bu>=3?'BUY':se>=3?'SELL':'WAIT',dc=sum>0?1:sum<0?-1:0,spread=0.63,mcN=0;
+ var cons=(bu>=3&&R[0].b>0&&R[1].b>0)?'BUY':(se>=3&&R[0].b<0&&R[1].b<0)?'SELL':'WAIT',dc=sum>0?1:sum<0?-1:0,spread=0.63,mcN=0;
  R.forEach(function(r){if(r.b===dc)mcN++});
  var gt=[['د ډاټا کافي والی',hist.length>=1000?1:0],['Spread ≤ $1.00',spread<=1?1:0]];
  R.forEach(function(r){gt.push([r.n+' همغړي',dc!==0&&r.b===dc?(r.sg==='WAIT'?2:1):0])});
@@ -140,6 +166,7 @@ function sig(){
  gt.push(['بې ثباتی نورمال (ATR)',R[2].at/p<0.004?1:0]);
  gt.push(['د ریسک/ګټې نسبت 1:1.5',dc!==0?1:0]);
  gt.push(['د ٹایمفریم ټکر نشته',bu===0||se===0?1:0]);
+ gt.push(['تاریخي ازموینه مثبته ده',BT?(BT.n<30?2:(BT.exp>=0.15&&BT.pf>=1.3)?1:0):2]);
  var ok=0,bad=0,na=0;gt.forEach(function(x){if(x[1]===1)ok++;else if(x[1]===2)na++;else bad++});
  var okAll=bad===0&&na===0;
  document.getElementById('cons').innerHTML='<div class="card"><div class="row"><div><div class="ttl">د بازار عمومي توافق</div><small class="sub">H4 · H1 · M15 · M5</small></div><span class="bd" style="color:'+col(cons)+'">'+lab[cons]+'</span></div>'+
@@ -151,6 +178,7 @@ function sig(){
   return '<div class="card"><div class="row"><div class="ttl">'+r.n+'</div><span class="bd" style="color:'+c+'">'+lab[r.sg]+'</span></div>'+
    '<div class="row"><span class="sub">د باور کچه</span><b class="num">'+r.conf+'/100</b></div>'+
    (a?'<div class="grid"><div><small>نوتلو بیه</small><b>'+f(r.en)+'</b></div><div><small>Stop Loss</small><b style="color:'+D+'">'+f(r.sl)+'</b></div><div><small>دریم هدف</small><b>'+f(r.t3)+'</b></div><div><small>لومړی هدف</small><b style="color:'+U+'">'+f(r.t1)+'</b></div><div><small>دوهم هدف</small><b style="color:'+U+'">'+f(r.t2)+'</b></div><div><small>ریسک/ګټه</small><b>1 : 1.5</b></div></div>':'<div class="sub">د تایید په تمه — سطحې نه شته</div>')+'</div>'}).join('');
+ btCard();
 }
 function ui(){
  var spread=0.63,f=function(v){return v.toFixed(2)},ch=p-open0;
@@ -162,11 +190,11 @@ function ui(){
 }
 function setAge(){var e=document.getElementById('age');if(!lastLoad)return;var s=Math.round((Date.now()-lastLoad)/1000);e.textContent='\u25cf \u0698\u0648\u0646\u062f\u06cc \u2014 '+(s<60?s+' \u062b\u0627\u0646\u06cc\u06d0':Math.floor(s/60)+' \u062f\u0642\u06cc\u0642\u06d0')+' \u067e\u062e\u0648\u0627'}
 function load(){
- fetch('/api/candles?interval=5min&n=1500').then(function(r){return r.json()}).then(function(j){
+ fetch('/api/candles?interval=5min&n=5000').then(function(r){return r.json()}).then(function(j){
   if(j.error)throw new Error(j.error);
   hist=j.map(function(v){return{o:v.o,h:v.h,l:v.l,c:v.c}});candles=hist.slice(-N);
   p=hist[hist.length-1].c;open0=hist[Math.max(0,hist.length-288)].o;lastLoad=Date.now();
-  ui();draw();sig();setAge();
+  ui();draw();sig();setAge();setTimeout(function(){runBT();sig()},60);
  }).catch(function(e){document.getElementById('age').textContent='\u25cf \u0633\u062a\u0648\u0646\u0632\u0647: '+e.message})
 }
 window.addEventListener('resize',draw);
@@ -208,7 +236,7 @@ const routes = {
   }),
   '/api/candles': async (url) => {
     const interval = url.searchParams.get('interval') || '5min'; // 5min, 15min, 1h, 4h
-    const n = Math.min(+url.searchParams.get('n') || 300, 2000);
+    const n = Math.min(+url.searchParams.get('n') || 300, 5000);
     return cached('c' + interval + n, 30000, async () => {
       const j = await td('time_series', { interval, outputsize: n });
       return j.values.reverse().map(v => ({
